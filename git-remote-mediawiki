@@ -1146,6 +1146,7 @@ sub mw_push_file {
 			summary => $summary,
 			title => $title,
 			basetimestamp => $basetimestamps{$oldrevid},
+			($diff_info_split[4] =~ /^R/ ? (baserevid => $oldrevid) : ()),
 			text => mediawiki_clean($file_content, $page_created),
 				  }, {
 					  skip_encoding => 1 # Helps with names with accentuated characters
@@ -1218,7 +1219,7 @@ sub mw_push {
 }
 
 sub mw_move_page {
-	my ($from, $to, $summary) = @_;
+	my ($from, $to, $summary, $old) = @_;
 	for ($from, $to) {
 		s/\.mw\z//;
 		$_ = clean_filename($_);
@@ -1231,6 +1232,11 @@ sub mw_move_page {
 	# The move response lacks the revision needed for the note and any edit.
 	my $page = $mediawiki->get_page({title => $to});
 	die "Cannot read revision after moving $from to $to\n" unless $page && $page->{revid};
+	# A concurrent edit may have landed between the move and this read.
+	# Do not acknowledge it in the note or overwrite it with a local edit.
+	my $base = run_git_quoted(['cat-file', 'blob', $old]);
+	die "Content changed while moving $from to $to; fetch before retrying\n"
+		unless defined $page->{'*'} && mediawiki_clean($page->{'*'}, 1) eq mediawiki_clean($base, 1);
 	$basetimestamps{$page->{revid}} = $page->{timestamp};
 	return $page->{revid};
 }
@@ -1330,7 +1336,7 @@ sub mw_push_revision {
 							unless $user && grep { $_ eq 'suppressredirect' } @{$user->{query}{userinfo}{rights}};
 						$checked_rights = 1;
 					}
-					$mw_revision = mw_move_page($file, $dest, $commit_msg);
+					$mw_revision = mw_move_page($file, $dest, $commit_msg, $old);
 					next if $old eq $new;
 					$file = $dest;
 				} else {

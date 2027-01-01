@@ -115,8 +115,9 @@ test_expect_success 'movePages preserves edits on rename and allows moving back'
 		grep "^R" changes &&
 		git push &&
 		wiki_check_content New.mw New &&
-		wiki_getallpagename >pages &&
-		! grep Old pages &&
+		wiki_getallpagename &&
+		grep -Fx New all.txt &&
+		! grep -Fx Old all.txt &&
 		git mv New.mw Old.mw &&
 		git commit -m return &&
 		git push &&
