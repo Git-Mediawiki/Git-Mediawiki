@@ -132,6 +132,20 @@ By default, when running `git push` to a MediaWiki, Git will update the metadata
 
 While this is convenient, this comes with a drawback: your view of history is the one you've created from Git, and other users cloning the MediaWiki will have a slightly different view of history. If your push loses data (because MediaWiki cannot store a few things that Git can), you may not notice it, but other users will. Also, this means you have no chance to have the same commit identifiers as other cloners of the MediaWiki. An alternative is to set the `mediawiki.dumbPush` configuration variable to `true` (if needed, this can also be done on a per-remote basis with `remote.<name>.dumbPush`). If you do so, `git push` will not touch the MediaWiki metadata, and will ask you to reimport history after a successful push, typically with `git pull --rebase`. For those who know `git svn`: in this mode, `git push; git pull --rebase` is the equivalent of `git svn dcommit`.
 
+## Moving pages on push
+
+With `git config remote.origin.movePages true`, pushing a rename of a
+regular `.mw` page uses MediaWiki's move action without leaving a redirect.
+This preserves page history and requires the `move` and `suppressredirect`
+rights. A failed move stops the push rather than deleting the old page.
+As with edits, earlier actions in a failed push are not rolled back.
+
+Git detects renames with `git diff-tree -r -M` for each commit. If a page
+is renamed and edited together, the helper moves it first and then edits
+the destination. Changes Git reports as deletion and addition remain separate.
+Non-page files, titles containing a colon, and `dumbPush` retain the usual
+delete/add behavior. This option does not change how other clones import moves.
+
 ## Uploads (files and images)
 
 To include uploaded files, set the two config options `mediaimport` and `mediaexport`:

@@ -143,6 +143,10 @@ if (!$dumb_push) {
 chomp($dumb_push);
 $dumb_push = ($dumb_push eq 'true');
 
+my $move_pages = run_git_quoted(['config', '--get', '--bool', "remote.${remotename}.movePages"]);
+chomp($move_pages);
+$move_pages = ($move_pages eq 'true');
+
 my $wiki_name = $url;
 $wiki_name =~ s{[^/]*://}{};
 # If URL is like http://user:password@example.com/, we clearly don't
@@ -1213,6 +1217,24 @@ sub mw_push {
 	return;
 }
 
+sub mw_move_page {
+	my ($from, $to, $summary) = @_;
+	for ($from, $to) {
+		s/\.mw\z//;
+		$_ = clean_filename($_);
+	}
+	my $result = $mediawiki->edit({
+		action => 'move', from => $from, to => $to, noredirect => 1,
+		reason => $summary eq EMPTY_MESSAGE ? EMPTY : $summary,
+	}, { skip_encoding => 1 });
+	die "Cannot move $from to $to: $mediawiki->{error}->{details}\n" unless $result;
+	# The move response lacks the revision needed for the note and any edit.
+	my $page = $mediawiki->get_page({title => $to});
+	die "Cannot read revision after moving $from to $to\n" unless $page && $page->{revid};
+	$basetimestamps{$page->{revid}} = $page->{timestamp};
+	return $page->{revid};
+}
+
 sub mw_push_revision {
 	my $local = shift;
 	my $remote = shift;						# actually, this has to be "refs/heads/master" at this point.
@@ -1277,12 +1299,12 @@ sub mw_push_revision {
 		}
 	}
 
+	my $rename_opt = $move_pages && !$dumb_push ? '-M' : '--no-renames';
+	my $checked_rights;
 	foreach my $commit_info_split (@commit_pairs) {
 		my $sha1_child = @{$commit_info_split}[0];
 		my $sha1_commit = @{$commit_info_split}[1];
-		my $diff_infos = run_git_quoted(["diff-tree", "-r", "--raw", "-z", $sha1_child, $sha1_commit]);
-		# TODO: we could detect rename, and encode them with a #redirect on the wiki.
-		# TODO: for now, it's just a delete+add
+		my $diff_infos = run_git_quoted(["diff-tree", "-r", $rename_opt, "--raw", "-z", $sha1_child, $sha1_commit]);
 		my @diff_info_list = split(/\0/, $diff_infos);
 		# Keep the subject line of the commit message as mediawiki comment for the revision
 		my $commit_msg = run_git_quoted(["log", "--no-walk", '--format="%s"', $sha1_commit]);
@@ -1296,6 +1318,28 @@ sub mw_push_revision {
 			# and we've split on \0.
 			my $info = shift(@diff_info_list);
 			my $file = shift(@diff_info_list);
+			# Rename records have a second NUL-terminated path. Let Git
+			# decide similarity and apply any edits at the destination.
+			if ($info =~ / R\d+\z/) {
+				my $dest = shift(@diff_info_list);
+				my ($src_mode, $dst_mode, $old, $new) = split(/ /, $info);
+				if ($info =~ /^:100\d+ 100\d+ / && $file =~ /^[^:]+\.mw\z/ && $dest =~ /^[^:]+\.mw\z/) {
+					if (!$checked_rights) {
+						my $user = $mediawiki->api({ action => 'query', meta => 'userinfo', uiprop => 'rights' });
+						die "movePages requires the suppressredirect right\n"
+							unless $user && grep { $_ eq 'suppressredirect' } @{$user->{query}{userinfo}{rights}};
+						$checked_rights = 1;
+					}
+					$mw_revision = mw_move_page($file, $dest, $commit_msg);
+					next if $old eq $new;
+					$file = $dest;
+				} else {
+					# Keep delete/add semantics for uploads and special namespaces.
+					my $null = NULL_SHA1;
+					$info = "$src_mode 000000 $old $null D";
+					unshift @diff_info_list, ":000000 $dst_mode $null $new A", $dest;
+				}
+			}
 			($mw_revision, $status) = mw_push_file($info, $file, $commit_msg, $mw_revision);
 			if ($status eq 'non-fast-forward') {
 				# we may already have sent part of the
