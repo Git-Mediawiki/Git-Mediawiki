@@ -96,6 +96,35 @@ test_expect_success 'git push & pull work with locally renamed media files' '
 	)
 '
 
+test_expect_success 'movePages preserves edits on rename and allows moving back' '
+	wiki_reset &&
+	git clone mediawiki::'"$WIKI_URL"' mw_dir &&
+	test_when_finished "rm -fr mw_dir" &&
+	(
+		cd mw_dir &&
+		git config remote.origin.movePages true &&
+		echo original >Old.mw &&
+		git add Old.mw &&
+		git commit -m create &&
+		git push &&
+		git mv Old.mw New.mw &&
+		echo edit >>New.mw &&
+		git add New.mw &&
+		git commit -m move &&
+		git diff-tree -r -M --name-status HEAD^ HEAD >changes &&
+		grep "^R" changes &&
+		git push &&
+		wiki_check_content New.mw New &&
+		wiki_getallpagename &&
+		grep -Fx New all.txt &&
+		! grep -Fx Old all.txt &&
+		git mv New.mw Old.mw &&
+		git commit -m return &&
+		git push &&
+		wiki_check_content Old.mw Old
+	)
+'
+
 test_expect_success 'git push can propagate local page deletion' '
 	wiki_reset &&
 	git clone mediawiki::'"$WIKI_URL"' mw_dir &&
